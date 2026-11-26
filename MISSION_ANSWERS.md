@@ -83,6 +83,23 @@ flowchart LR
 
 Bốn service cùng mạng `internal`. Agent được truyền `REDIS_URL=redis://redis:6379/0` và `QDRANT_URL=http://qdrant:6333`; Compose đợi hai service healthy trước khi khởi động agent. Nginx chuyển tiếp request đến `agent:8000`. Lệnh `docker compose -p k5-day14-docker -f 02-docker/production/docker-compose.yml config --quiet` đã qua kiểm tra cấu hình. Người học kiểm tra qua Nginx trên cổng 80. `GET http://localhost/health` trả `HTTP/1.1 200 OK`, header `Server: nginx` và JSON có `"status":"ok"`, `"version":"2.0.0"`. `POST http://localhost/ask` với JSON `{"question":"Explain microservices"}` trả `200` và JSON có trường `answer`.
 
+## Part 3 — Cloud Deployment
+
+### Exercise 3.1 — Railway
+
+Agent Part 6 được upload từ `06-lab-complete/` lên service riêng trong project có Redis. URL public là https://agent-production-74484654.up.railway.app. Lần thử đầu trả HTTP 502. Sau khi đối chiếu cổng Uvicorn trong deploy logs và chỉnh Target Port thành 8080, cả health và readiness trả HTTP 200. `POST /ask` trả 401 khi thiếu key và 200 khi có key hợp lệ. Xem [DEPLOYMENT.md](DEPLOYMENT.md) để chạy lại bốn bài kiểm tra CP6.
+
+### Exercise 3.2 — So sánh cấu hình
+
+Mẫu `railway.toml` ở Part 3 dùng Nixpacks, cấu hình lệnh Uvicorn, health check và chính sách restart cho service. Mẫu `render.yaml` mô tả cả web service Python và Redis trong cùng Blueprint. Nó khai báo lệnh build/start, region, plan và cách cấp secret qua dashboard hoặc tạo tự động. Cả hai mẫu đặt health check ở `/health` và truyền cổng qua `PORT`. Bản CP5 dùng Dockerfile để đóng gói app, nên `06-lab-complete/railway.toml` chọn builder Dockerfile và giữ lệnh Uvicorn trong image.
+
+### Exercise 3.3 — Cloud Run
+
+1. Cloud Build cài dependencies và chạy pytest trong bước test.
+2. Sau bước test, pipeline build image, gắn tag commit và `latest`, rồi push lên registry.
+3. Bước deploy đưa image theo tag commit lên Cloud Run và truyền secret từ Secret Manager.
+4. `service.yaml` mô tả cổng 8000, scaling 1–10 instance, `/health` cho liveness và `/ready` cho startup probe.
+
 ## Part 4 — API Security
 
 ### Exercise 4.1 — API key
@@ -119,6 +136,57 @@ Trong app mẫu, `check_budget` chạy trước khi gọi mock LLM. Sau khi có 
 
 Với bài tập ngân sách 10 USD/user/tháng, dùng một key Redis theo user và tháng UTC. Trước khi gọi LLM, kiểm tra và giữ chỗ chi phí ước tính bằng một thao tác nguyên tử để hai worker không cùng duyệt khi số dư chỉ đủ cho một request. Sau khi gọi xong, đối soát khoản giữ chỗ với chi phí thực tế. Mỗi tháng dùng key mới và đặt TTL dọn dữ liệu tháng cũ. Đây là phương án thiết kế cho 4.4.
 
+## Part 5 — Scaling & Reliability
+
+### Exercise 5.1 — Health và readiness
+
+Người học chạy bản develop và kiểm tra qua Git Bash. `GET /health` trả `HTTP/1.1 200 OK`, `status: ok`, uptime 21,9 giây và mức dùng bộ nhớ 86,7%. `GET /ready` trả `HTTP/1.1 200 OK` với `{"ready":true,"in_flight_requests":1}`. Liveness cho biết tiến trình còn hoạt động. Readiness cho biết có thể chuyển traffic đến app. Bộ đếm 1 có thể bao gồm chính request kiểm tra readiness vì middleware đếm request đang xử lý.
+
+### Exercise 5.2 — Graceful shutdown
+
+Người học bấm Ctrl+C trên Windows. Log ghi `Shutting down`, `Graceful shutdown initiated...`, `Shutdown complete`, `Application shutdown complete.` và `Finished server process [10740]`. Dòng cuối ghi `Received signal 2` (SIGINT). Lần thử này xác nhận lifecycle shutdown chạy đến hết. Bài thử SIGTERM khi request còn đang xử lý chưa được thực hiện.
+
+### Exercise 5.3 — Session dùng chung qua Redis
+
+Trong bản production, `save_session` và `load_session` ghi và đọc JSON qua key `session:<session_id>` trong Redis. Client gửi lại ID ở lượt sau. Các replica dùng cùng Redis nên đều đọc được lịch sử đó. Nếu lưu trong RAM, mỗi replica chỉ thấy dữ liệu của chính nó và mất dữ liệu khi tiến trình khởi động lại.
+
+### Exercise 5.4–5.5 — Scale và kiểm tra stateless
+
+Người học chạy `docker compose -p k5-day14-scaling up -d --build --scale agent=3` và `python test_stateless.py` trong thư mục production. Script gửi cùng một session qua Nginx ở cổng 8080. Output ghi nhận:
+
+| Request | Instance |
+| --- | --- |
+| 1 | `instance-a58761` |
+| 2 | `instance-21d4bb` |
+| 3 | `instance-25ea32` |
+| 4 | `instance-a58761` |
+| 5 | `instance-21d4bb` |
+
+Script đọc được **10 tin nhắn** (5 câu hỏi, 5 câu trả lời) và in `Session history preserved across all instances via Redis!`. Kết quả xác nhận Nginx phân phối request tới cả 3 replica và cả ba replica dùng chung lịch sử qua Redis. Script kiểm tra luân chuyển giữa các replica đang chạy.
+
+## Part 6 — Final Project
+
+### Checklist Deliverable — lần chạy đầy đủ
+
+```text
+✅ Dockerfile (multi-stage, < 500 MB)
+✅ docker-compose.yml (agent + redis)
+✅ .dockerignore
+✅ Health check endpoint (GET /health)
+✅ Readiness endpoint (GET /ready)
+✅ API Key authentication
+✅ Rate limiting
+✅ Cost guard
+✅ Config từ environment variables
+✅ Structured logging
+✅ Graceful shutdown
+✅ Public URL ready (Railway / Render config)
+Result: 12/12 tiêu chí đạt · 41/41 checks passed
+PASS 12/12 — PRODUCTION READY! Deploy nào!
+```
+
+Trong lần chạy PowerShell trước đó, người học dùng Docker 28.0.4 và Redis thật. Image đo được **63 MB**. Rate limiter trả 429 sau 5 request thành công và vẫn trả 429 sau khi restart agent. Cost guard trả 402. Docker stop hoàn tất với exit code 0 trong **0,9 giây**. Script bỏ qua bài gửi SIGTERM khi request đang chạy trên Windows. Lần chạy đầy đủ sau đó đạt 12/12 tiêu chí, bao gồm graceful shutdown.
+
 ## AI log
 
 - **Trao đổi:** Nhờ ChatGPT đọc tài liệu Lab 14, đối chiếu luật K5, kiểm tra CP0 và giải thích khi nào cần WSL2. Người học tự chạy Docker trên PowerShell và cung cấp output `Hello from Docker!`.
@@ -127,3 +195,15 @@ Với bài tập ngân sách 10 USD/user/tháng, dùng một key Redis theo user
 - **CP3, Exercise 4.1:** Nhờ ChatGPT đối chiếu code và viết lệnh Git Bash. Người học tự chạy hai request và gửi phản hồi 401, 200 để ghi vào báo cáo.
 - **CP3, Exercise 4.2:** ChatGPT tra endpoint và hướng dẫn lệnh Git Bash. Người học tự lấy JWT, gọi endpoint và gửi phản hồi 200 đã che token.
 - **CP3, Exercise 4.3–4.4:** ChatGPT hướng dẫn vòng lặp Git Bash và đọc code rate limiter, cost guard. Người học tự chạy 20 request và gửi phản hồi vượt giới hạn. Phần Redis là thiết kế dựa trên đề bài.
+- **CP4, Exercise 5.1:** ChatGPT đối chiếu endpoint và hướng dẫn lệnh Git Bash. Người học tự gọi hai endpoint, gửi hai phản hồi 200 để ghi và giải thích trong báo cáo.
+- **CP4, Exercise 5.2:** ChatGPT hướng dẫn kiểm tra bằng Ctrl+C. Người học tự dừng Uvicorn và gửi log shutdown để ghi vào báo cáo.
+- **CP4, Exercise 5.3–5.5:** ChatGPT giải thích session trong Redis và hướng dẫn chạy stack, test. Người học tự chạy 3 replica và gửi output của 5 request cùng lịch sử 10 tin nhắn.
+- **CP5, cấu hình:** ChatGPT hướng dẫn đọc sáu biến môi trường. Người học sửa Settings, ChatGPT dọn TODO, bổ sung .env.example và chạy kiểm tra tĩnh. Người học có thể chạy lại cùng lệnh để đối chiếu.
+- **CP5, probes và logging:** ChatGPT thêm health, readiness kiểm Redis và log JSON. Kiểm tra tĩnh nhận đủ ba thay đổi. TestClient xác nhận health 200 và ready 503 khi Redis mất kết nối.
+- **CP5, xác thực:** ChatGPT thêm kiểm tra X-API-Key vào POST /ask. TestClient xác nhận thiếu key 401, sai key 401 và đúng key 200.
+- **CP5, hoàn thiện agent:** ChatGPT thêm rate limiter Redis, cost guard theo ngày, lifecycle shutdown, Dockerfile multi-stage, Compose và cấu hình Railway. Script chấm nguyên bản đạt 26/26 kiểm tra tĩnh. TestClient với Redis giả lập và kết quả limiter giả lập xác nhận hành vi HTTP, gồm 402 và 429. Docker/WSL bị từ chối quyền trong phiên AI, nên cần kết quả chấm đầy đủ từ máy người học.
+- **CP5, chạy script đầy đủ trên Windows:** Người học tự chạy script chấm và gửi output 11/12, 40/40 checks. ChatGPT ghi lại kết quả thực tế và mục SIGTERM còn thiếu.
+- **CP5, xác minh cuối:** Người học tự chạy lại script chấm và gửi kết quả PASS 12/12, 41/41 checks. ChatGPT cập nhật checklist từ kết quả đó.
+- **CP6:** ChatGPT hướng dẫn tạo Redis và agent trên Railway, viết lệnh kiểm tra, đối chiếu cấu hình Railway/Render và pipeline Cloud Run. Người học tự deploy và gửi kết quả HTTP 502. ChatGPT ghi trạng thái và chuẩn bị lệnh xác minh lại.
+- **CP6, xác minh cổng:** Người học gửi deploy logs cho thấy Uvicorn nghe cổng 8080. ChatGPT đối chiếu với cổng public, người học chỉnh Target Port và tự gọi health/readiness thành công.
+- **CP6, xác minh API public:** Người học tự gửi hai yêu cầu POST /ask, giữ kín key và cung cấp mã 401, 200. ChatGPT cập nhật kết quả trong hồ sơ deploy.
