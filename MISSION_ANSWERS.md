@@ -207,3 +207,7 @@ Trong lần chạy PowerShell trước đó, người học dùng Docker 28.0.4 
 - **CP6:** ChatGPT hướng dẫn tạo Redis và agent trên Railway, viết lệnh kiểm tra, đối chiếu cấu hình Railway/Render và pipeline Cloud Run. Người học tự deploy và gửi kết quả HTTP 502. ChatGPT ghi trạng thái và chuẩn bị lệnh xác minh lại.
 - **CP6, xác minh cổng:** Người học gửi deploy logs cho thấy Uvicorn nghe cổng 8080. ChatGPT đối chiếu với cổng public, người học chỉnh Target Port và tự gọi health/readiness thành công.
 - **CP6, xác minh API public:** Người học tự gửi hai yêu cầu POST /ask, giữ kín key và cung cấp mã 401, 200. ChatGPT cập nhật kết quả trong hồ sơ deploy.
+- **CP7, Exercise 7.1:** ChatGPT thêm histogram độ dài câu hỏi trong app develop và chuẩn bị mẫu báo cáo. Phiên AI thiếu prometheus_client nên phép thử runtime cần chạy sau khi người học cài requirements.
+- **CP7, kiểm tra metrics:** Người học tự chạy v2 ở cổng 18002, gọi health và ask, rồi gửi hai dòng histogram. ChatGPT ghi lại bằng chứng trong BENCHMARK_REPORT.md.
+- **CP7, Exercise 7.3:** Người học chạy eval v1/v2 và gửi kết quả. ChatGPT đọc missing_keywords, bổ sung mục JWT và HPA vào KNOWLEDGE_BASE, giữ nguyên bộ eval. Người học sẽ khởi động lại v2 và chạy quality gate 100%.
+- **CP7, xác minh cuối:** Người học khởi động lại v2, chạy eval với min-accuracy 1.0 và baseline v2. Kết quả 23/23, 0 regression. ChatGPT đối chiếu JSON và cập nhật báo cáo.

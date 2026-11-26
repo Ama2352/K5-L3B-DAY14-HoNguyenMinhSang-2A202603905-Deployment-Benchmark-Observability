@@ -1,0 +1,27 @@
+{
+  "target": "http://127.0.0.1:18002",
+  "concurrency": 20,
+  "total_requests": 300,
+  "duration_s": 3.21,
+  "rps": 93.43,
+  "error_rate": 0.0067,
+  "status_codes": {
+    "200": 298,
+    "503": 2
+  },
+  "latency_ms": {
+    "min": 161.6,
+    "avg": 207.3,
+    "p50": 203.0,
+    "p90": 236.8,
+    "p95": 265.5,
+    "p99": 284.8,
+    "max": 314.9
+  },
+  "total_cost_usd": 0.010085,
+  "slo": {
+    "p95_ms": 500,
+    "error_rate": 0.02,
+    "passed": true
+  }
+}
