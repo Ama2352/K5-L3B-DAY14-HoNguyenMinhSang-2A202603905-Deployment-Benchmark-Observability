@@ -69,7 +69,7 @@ Kết quả từ `docker images` do người học chạy trên PowerShell:
 
 Quy đổi 1.67 GB thành 1.670 MB theo đơn vị thập phân, image production giảm khoảng **85,6%** so với develop, tính từ kích thước hiển thị đã làm tròn. Image production lấy từ lần chạy Compose của Exercise 2.4.
 
-Người học đã gọi `/ask` trên container develop. Output HTTP chưa được lưu trong báo cáo.
+Người học chạy `curl.exe -i -X POST "http://localhost:8000/ask?question=What%20is%20Docker"`. Kết quả: `HTTP/1.1 200 OK`, `server: uvicorn`, `content-type: application/json`.
 
 ### Exercise 2.4 — Compose stack
 
@@ -81,10 +81,10 @@ flowchart LR
     Qdrant -->|Health check trước khi khởi động agent| Agent
 ```
 
-Bốn service cùng mạng `internal`. Agent được truyền `REDIS_URL=redis://redis:6379/0` và `QDRANT_URL=http://qdrant:6333`; Compose đợi hai service healthy trước khi khởi động agent. Nginx chuyển tiếp request đến `agent:8000`. Lệnh `docker compose -p k5-day14-docker -f 02-docker/production/docker-compose.yml config --quiet` đã qua kiểm tra cấu hình. Kết quả HTTP qua Nginx đang chờ chạy stack.
+Bốn service cùng mạng `internal`. Agent được truyền `REDIS_URL=redis://redis:6379/0` và `QDRANT_URL=http://qdrant:6333`; Compose đợi hai service healthy trước khi khởi động agent. Nginx chuyển tiếp request đến `agent:8000`. Lệnh `docker compose -p k5-day14-docker -f 02-docker/production/docker-compose.yml config --quiet` đã qua kiểm tra cấu hình. Người học kiểm tra qua Nginx trên cổng 80. `GET http://localhost/health` trả `HTTP/1.1 200 OK`, header `Server: nginx` và JSON có `"status":"ok"`, `"version":"2.0.0"`. `POST http://localhost/ask` với JSON `{"question":"Explain microservices"}` trả `200` và JSON có trường `answer`.
 
 ## AI log
 
 - **Trao đổi:** Nhờ ChatGPT đọc tài liệu Lab 14, đối chiếu luật K5, kiểm tra CP0 và giải thích khi nào cần WSL2. Người học tự chạy Docker trên PowerShell và cung cấp output `Hello from Docker!`.
 - **CP1:** Nhờ ChatGPT đọc hai bản app, chạy kiểm tra HTTP local và soạn câu trả lời có dẫn dòng code. AI ghi kết quả từ phản hồi HTTP thật và không sửa mã ví dụ. Phần người học tự kiểm tra lại các nhận xét và kết quả CP1 chưa được ghi nhận.
-- **CP2:** Nhờ ChatGPT đọc Dockerfile và Compose, giải thích cache/multi-stage, vẽ sơ đồ và kiểm tra cấu hình. Phiên AI bị từ chối truy cập Docker daemon. Người học tự chạy Docker trên PowerShell và gửi bảng `docker images`. AI dùng số đo đó để tính phần trăm giảm. Output HTTP chưa được lưu.
+- **CP2:** Nhờ ChatGPT đọc Dockerfile và Compose, giải thích cache/multi-stage, vẽ sơ đồ và kiểm tra cấu hình. Phiên AI bị từ chối truy cập Docker daemon. Người học tự chạy Docker trên PowerShell và gửi bảng `docker images`. AI dùng số đo đó để tính phần trăm giảm. Người học tự gọi ba request và gửi output HTTP 200 để AI ghi vào báo cáo.
