@@ -83,8 +83,47 @@ flowchart LR
 
 Bốn service cùng mạng `internal`. Agent được truyền `REDIS_URL=redis://redis:6379/0` và `QDRANT_URL=http://qdrant:6333`; Compose đợi hai service healthy trước khi khởi động agent. Nginx chuyển tiếp request đến `agent:8000`. Lệnh `docker compose -p k5-day14-docker -f 02-docker/production/docker-compose.yml config --quiet` đã qua kiểm tra cấu hình. Người học kiểm tra qua Nginx trên cổng 80. `GET http://localhost/health` trả `HTTP/1.1 200 OK`, header `Server: nginx` và JSON có `"status":"ok"`, `"version":"2.0.0"`. `POST http://localhost/ask` với JSON `{"question":"Explain microservices"}` trả `200` và JSON có trường `answer`.
 
+## Part 4 — API Security
+
+### Exercise 4.1 — API key
+
+Bản develop đọc `AGENT_API_KEY` từ môi trường. `POST /ask` gọi dependency `verify_api_key` để kiểm tra header `X-API-Key`. Code trả 401 khi thiếu header và 403 khi key sai. Có thể đổi key bằng cách cập nhật biến môi trường rồi khởi động lại server.
+
+Người học chạy hai lệnh `curl -i` trong Git Bash:
+
+```text
+Thiếu X-API-Key → HTTP/1.1 401 Unauthorized
+{"detail":"Missing API key. Include header: X-API-Key: <your-key>"}
+
+Có X-API-Key hợp lệ → HTTP/1.1 200 OK
+{"question":"Hello","answer":"Agent đang hoạt động tốt! (mock response) Hỏi thêm câu hỏi đi nhé."}
+```
+
+### Exercise 4.2 — JWT
+
+Bản production cấp JWT qua `POST /auth/token`. Client gửi JWT qua header `Authorization: Bearer <đã che>` khi gọi endpoint được bảo vệ. Người học dùng token của tài khoản demo student để gọi `POST /ask` với `{"question":"Explain JWT"}`. Kết quả thực tế là `HTTP/1.1 200 OK`, có trường `answer` và `usage.requests_remaining: 9`.
+
+### Exercise 4.3 — Rate limiting
+
+Bản production dùng sliding window 60 giây. Mỗi tài khoản có danh sách timestamp riêng và timestamp cũ được loại trước khi đếm. Tài khoản student có 10 lượt trong cửa sổ. Role admin dùng hạn mức riêng 100 lượt trong 60 giây.
+
+Người học gửi 20 request tới `/ask` bằng token student đã che và nhận HTTP 429. Phản hồi ghi nhận:
+
+```json
+{"detail":{"error":"Rate limit exceeded","limit":10,"window_seconds":60,"retry_after_seconds":54}}
+```
+
+### Exercise 4.4 — Cost guard
+
+Trong app mẫu, `check_budget` chạy trước khi gọi mock LLM. Sau khi có kết quả, `record_usage` tính chi phí từ số token input/output và giá mỗi 1.000 token. App mẫu lưu bộ đếm trong RAM, trả 402 khi user hết ngân sách ngày và 503 khi hết ngân sách tổng. Rate limiter giới hạn số lượt trong một khoảng thời gian, còn cost guard giới hạn chi phí tích lũy.
+
+Với bài tập ngân sách 10 USD/user/tháng, dùng một key Redis theo user và tháng UTC. Trước khi gọi LLM, kiểm tra và giữ chỗ chi phí ước tính bằng một thao tác nguyên tử để hai worker không cùng duyệt khi số dư chỉ đủ cho một request. Sau khi gọi xong, đối soát khoản giữ chỗ với chi phí thực tế. Mỗi tháng dùng key mới và đặt TTL dọn dữ liệu tháng cũ. Đây là phương án thiết kế cho 4.4.
+
 ## AI log
 
 - **Trao đổi:** Nhờ ChatGPT đọc tài liệu Lab 14, đối chiếu luật K5, kiểm tra CP0 và giải thích khi nào cần WSL2. Người học tự chạy Docker trên PowerShell và cung cấp output `Hello from Docker!`.
 - **CP1:** Nhờ ChatGPT đọc hai bản app, chạy kiểm tra HTTP local và soạn câu trả lời có dẫn dòng code. AI ghi kết quả từ phản hồi HTTP thật và không sửa mã ví dụ. Phần người học tự kiểm tra lại các nhận xét và kết quả CP1 chưa được ghi nhận.
 - **CP2:** Nhờ ChatGPT đọc Dockerfile và Compose, giải thích cache/multi-stage, vẽ sơ đồ và kiểm tra cấu hình. Phiên AI bị từ chối truy cập Docker daemon. Người học tự chạy Docker trên PowerShell và gửi bảng `docker images`. AI dùng số đo đó để tính phần trăm giảm. Người học tự gọi ba request và gửi output HTTP 200 để AI ghi vào báo cáo.
+- **CP3, Exercise 4.1:** Nhờ ChatGPT đối chiếu code và viết lệnh Git Bash. Người học tự chạy hai request và gửi phản hồi 401, 200 để ghi vào báo cáo.
+- **CP3, Exercise 4.2:** ChatGPT tra endpoint và hướng dẫn lệnh Git Bash. Người học tự lấy JWT, gọi endpoint và gửi phản hồi 200 đã che token.
+- **CP3, Exercise 4.3–4.4:** ChatGPT hướng dẫn vòng lặp Git Bash và đọc code rate limiter, cost guard. Người học tự chạy 20 request và gửi phản hồi vượt giới hạn. Phần Redis là thiết kế dựa trên đề bài.
