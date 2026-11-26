@@ -1,11 +1,8 @@
 # Benchmark & Observability Report — Day 14
 
-> Copy file này thành `BENCHMARK_REPORT.md` trong repo của bạn và điền đầy đủ.
-> Mọi con số phải lấy từ report JSON / CSV / screenshot thật, không ước lượng.
-
-**Họ tên:** ...
-**Ngày chạy:** ...
-**Môi trường:** (vd MacBook M2, Docker Desktop 4 CPU / 8GB RAM)
+**Họ tên và MSSV:** Ho Nguyen Minh Sang — 2A202603905
+**Ngày chạy:** 26/11/2026
+**Môi trường:** Windows, Python trong .venv cho benchmark local; Docker Desktop, Docker Compose và Locust headless cho benchmark scaling.
 
 ---
 
@@ -86,61 +83,88 @@ Sau khi bổ sung JWT và HPA, v2 đạt 23/23 với 0 regression, p95 235.9 ms 
 
 ## 4. Observability stack (production)
 
+Sau khi đóng gói dependencies trong /opt/venv và rebuild agent, người học gọi GET http://localhost:8080/health qua Nginx và nhận HTTP 200, status ok, agent_version v2.
+
 ### 4.1 Screenshot
 
-- [ ] Dashboard Grafana khi đang có tải (thấy rõ Golden Signals)
-- [ ] Một trace chậm trong Jaeger (thấy span nào chiếm thời gian)
-- [ ] Một trace lỗi trong Jaeger (có event `exception`)
-- [ ] Trang Alerts của Prometheus với ít nhất 1 alert đang **firing**
+- [x] Dashboard Grafana khi đang có tải (thấy rõ Golden Signals)
+- [x] Một trace chậm trong Jaeger (thấy span nào chiếm thời gian)
+- [x] Một trace lỗi trong Jaeger (có event `exception`)
+- [x] Trang Alerts của Prometheus với ít nhất 2 alert cùng **firing**
+
+[Ảnh Grafana khi có tải](screenshots/grafana-dashboard.png). Ảnh ghi 12.5 req/s, error rate 0.72%, p95 289.03 ms và 1 request đang xử lý. Truy vấn Prometheus sau khi chụp cho avg khoảng 222.74 ms trong cửa sổ một phút tại thời điểm truy vấn. Biểu đồ latency cho thấy p99 tăng mạnh ở các đợt tải, còn avg và p95 thấp hơn đáng kể.
+
+Grafana hiển thị 2 target agent đang up và hai series theo instance. Hai đường gần chồng nhau trong đợt tải trước, khoảng 30 req/s mỗi instance. Đây là số target thấy trong ảnh, khác với số replica cấu hình cho lượt benchmark 3 replica. Ở đợt tải rõ nhất trong ảnh, đường output tokens/s cao hơn input tokens/s. Retrieval có thể làm tăng input token vì thêm context, nhưng hướng chênh lệch thực tế còn phụ thuộc độ dài câu trả lời và loại request.
+
+Gọi `http://localhost:8080/metrics` trả HTTP 404. Nginx chặn đường dẫn này ở cổng public; Prometheus scrape trực tiếp từng agent trong mạng Docker.
 
 ### 4.2 Thí nghiệm "phá hệ thống"
 
 | # | Thay đổi | Alert nào firing | Thời gian từ lúc đổi → firing | Panel nào phản ánh rõ nhất |
 |---|---|---|---|---|
-| A | `MOCK_ERROR_RATE=0.2` | | | |
-| B | `MOCK_SLOW_RATE=0.3` | | | |
-| C | `LLM_MODEL=mock-llm-large` | | | |
-| D | `docker pause` 1 instance | | | |
-| E | `AGENT_VERSION=v1` | | | |
+| A | `MOCK_ERROR_RATE=0.2` | AgentHighErrorRate | Khoảng 90 giây sau khi process agent khởi động lại | Error rate |
+| B | `MOCK_SLOW_RATE=0.3` | AgentHighLatencyP95 | Khoảng 145 giây sau khi process agent khởi động lại | Latency p95 |
+| C | `LLM_MODEL=mock-llm-large` | Chưa chạy | — | — |
+| D | `docker pause` 1 instance | Chưa chạy | — | — |
+| E | `AGENT_VERSION=v1` | Phân tích bên dưới | — | — |
+
+[Ảnh hai alert cùng firing](screenshots/prometheus-alert-firing.png). Hai cấu hình được bật trong cùng lượt có tải. Lấy mốc tham chiếu từ `process_start_time_seconds` của ba replica sau khi đổi cấu hình (~15:10:32 UTC). Prometheus ghi `activeAt` là 15:11:02 UTC cho error rate và 15:10:57 UTC cho p95; sau khoảng `for` 60 giây và 120 giây, thời điểm firing tương ứng là ~15:12:02 và ~15:12:57 UTC. Kiểm tra thêm bằng chuỗi lịch sử `ALERTS{alertstate="firing"}` với bước 5 giây. Thời gian trong bảng tính từ lúc tiến trình khởi động lại; thời điểm gõ lệnh Compose chưa có trong bằng chứng.
 
 **Thí nghiệm E không làm alert nào firing. Bạn sẽ phát hiện loại sự cố này trong production bằng cách nào?**
 
-...
+Các alert hiện tại theo dõi tốc độ, lỗi HTTP, khả năng scrape và chi phí. Sau khi chuyển sang v1, câu trả lời có thể sai mà HTTP vẫn 200. Chạy eval định kỳ trên bộ câu hỏi chuẩn, theo dõi accuracy theo phiên bản và cảnh báo khi accuracy hay số câu regression vượt ngưỡng.
 
 ### 4.3 Debug bằng trace
 
 Chọn 1 trace chậm nhất bạn tìm được:
 
-- `trace_id`: ...
-- Tổng thời gian: ... ms
-- Span chiếm nhiều thời gian nhất: ... (... ms, ...%)
+- `trace_id`: `c1e0b0c23808694fd876c5cecf9071e9`
+- Tổng thời gian: khoảng 2.1 s, HTTP 200.
+- Span xử lý dài nhất: `chat mock-llm-small`, khoảng 2.1 s theo số làm tròn trên Jaeger. `agent.retrieve_context` mất 21.4 ms. [Ảnh trace chậm](screenshots/jaeger-slow-trace.png).
 - Dòng log tương ứng (grep theo `trace_id`):
 
 ```json
-
+{"ts":"2026-11-26T15:06:24.231343+00:00","level":"INFO","service":"observable-agent","instance":"c2818379b851","event":"llm_call","trace_id":"c1e0b0c23808694fd876c5cecf9071e9","span_id":"b35fdc598b9590eb","request_id":"de6e8f403d49","model":"mock-llm-small","agent_version":"v2","input_tokens":72,"output_tokens":40,"cost_usd":3.5e-05,"llm_ms":1671.8}
+{"ts":"2026-11-26T15:06:24.234184+00:00","level":"INFO","service":"observable-agent","instance":"c2818379b851","event":"http_request","trace_id":"c1e0b0c23808694fd876c5cecf9071e9","span_id":"b35fdc598b9590eb","request_id":"de6e8f403d49","method":"POST","route":"/ask","status":200,"ms":1697.6}
 ```
 
+Jaeger hiển thị khoảng 2.1 s cho trace và span chat. Log ứng dụng cùng trace ghi 1697.6 ms cho HTTP request và 1671.8 ms cho LLM, khoảng 98.5% thời gian theo hai bộ đếm trong log. Các nguồn có số đo khác nhau; cả hai cho thấy phần gọi LLM chiếm phần lớn thời gian.
+
+
 ---
+
+**Trace lỗi và log tương ứng**
+
+- `trace_id`: `649b527ba69350468dfaca16f6f8e388`
+- `POST /ask` trả HTTP 503, tổng khoảng 906 ms. Span `chat mock-llm-small` mất 829 ms, có `error.type=upstream_unavailable` và event `exception` với thông báo `Upstream LLM error: 503 Service Unavailable (mock)`. [Ảnh trace lỗi](screenshots/jaeger-error-trace.png).
+- Log JSON của ứng dụng với cùng `trace_id` và `request_id`:
+
+```json
+{"ts":"2026-11-26T15:13:45.522539+00:00","level":"INFO","service":"observable-agent","instance":"a56fdc309579","event":"llm_error","trace_id":"649b527ba69350468dfaca16f6f8e388","span_id":"d5062f8c19f8e856","request_id":"fd2c31e10503","error":"Upstream LLM error: 503 Service Unavailable (mock)"}
+{"ts":"2026-11-26T15:13:45.523111+00:00","level":"INFO","service":"observable-agent","instance":"a56fdc309579","event":"http_request","trace_id":"649b527ba69350468dfaca16f6f8e388","span_id":"d5062f8c19f8e856","request_id":"fd2c31e10503","method":"POST","route":"/ask","status":503,"ms":905.5}
+```
+
+Log middleware ghi 905.5 ms, phù hợp với 906 ms được làm tròn trên Jaeger.
 
 ## 5. Benchmark scaling (production, Locust headless, 100 users, 2 phút)
 
 | Số instance | RPS | p50 (ms) | p95 (ms) | p99 (ms) | Failures |
 |---|---|---|---|---|---|
-| 1 | | | | | |
-| 3 | | | | | |
+| 1 | 65.64 | 190 | 230 | 1700 | 69 / 7842 |
+| 3 | 65.64 | 190 | 230 | 1700 | 66 / 7846 |
+
+Bảng dùng dòng Aggregated của Locust, gồm cả POST /ask và GET /health.
 
 **Giải thích kết quả:** Scale có cải thiện p95 không? Nút thắt nằm ở đâu?
 
-...
+Với 100 user, throughput tổng hợp giữ ở 65.64 req/s, p95 giữ ở 230 ms và p99 giữ ở 1700 ms. Tỷ lệ lỗi giảm nhẹ từ 0.88% xuống 0.84%, với các lỗi đều là HTTP 503 ở POST /ask. Tách riêng /ask, p95 là 230 ms với 1 replica và 240 ms với 3 replica. Ở mức tải này việc thêm replica chưa cải thiện latency. Kết quả phù hợp với giả thuyết rằng thời gian chờ giả lập của LLM và nhịp gửi request của Locust chi phối; trace chậm ở mục 4.3 cho thấy LLM chiếm phần lớn thời gian của request đó.
 
 ---
 
 ## 6. Kết luận
 
-- 3 điều bạn học được về benchmark & observability:
-  1. ...
-  2. ...
-  3. ...
-- Nếu đưa agent này lên production thật, bạn sẽ thêm metric / alert nào nữa?
+1. Median và trung bình dễ che độ trễ của nhóm request chậm. Ở lượt 3% slow, p95 là 246.6 ms nhưng p99 là 1717.6 ms.
+2. Benchmark chất lượng bổ sung thông tin mà HTTP status và latency không thể hiện. V2 sau sửa đạt 23/23, với chi phí mỗi câu đúng thấp hơn v1 dù tổng chi phí tăng.
+3. Metrics giúp nhận ra xu hướng theo thời gian. Trace chỉ ra đoạn chiếm thời gian trong từng request, còn log khớp `trace_id` cho biết request thực sự thành công hay lỗi.
 
-...
+Nếu đưa agent lên production, thêm SLI lỗi 502/504 ở Nginx và synthetic check cho public endpoint. Với chất lượng câu trả lời, theo dõi accuracy và regression từ eval định kỳ theo phiên bản agent.
